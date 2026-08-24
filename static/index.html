@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Local Job Search Command Center</title>
+    <link rel="stylesheet" href="/static/styles.css?v=original-2" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">JS</div>
+          <div>
+            <strong>ApplyOS</strong>
+            <span>Local job intelligence</span>
+          </div>
+        </div>
+
+        <nav class="side-nav" aria-label="Dashboard sections">
+          <a href="#profile" class="active">Profile</a>
+          <a href="#sources">Sources</a>
+          <a href="#queue">Queue</a>
+          <a href="#settings">Ollama</a>
+        </nav>
+
+        <section class="ollama-card" aria-live="polite">
+          <div class="status-line">
+            <span id="ollamaDot" class="status-dot muted"></span>
+            <strong id="ollamaState">Checking Ollama</strong>
+          </div>
+          <p id="ollamaMeta">Local model status will appear here.</p>
+        </section>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">Human-in-the-loop search</p>
+            <h1>Job command center</h1>
+          </div>
+          <div class="top-actions">
+            <button id="refreshButton" class="icon-button" type="button" title="Refresh dashboard">
+              <span aria-hidden="true">R</span>
+            </button>
+            <button id="scrapeButton" class="primary-button" type="button">
+              <span aria-hidden="true">+</span>
+              Scrape now
+            </button>
+            <button id="analyzeNewButton" class="secondary-button" type="button">
+              <span aria-hidden="true">A</span>
+              Analyze new
+            </button>
+          </div>
+        </header>
+
+        <section class="metric-grid" aria-label="Job search metrics">
+          <article class="metric">
+            <span>Total roles</span>
+            <strong id="metricTotal">0</strong>
+          </article>
+          <article class="metric">
+            <span>High priority</span>
+            <strong id="metricHigh">0</strong>
+          </article>
+          <article class="metric">
+            <span>Average fit</span>
+            <strong id="metricAverage">0%</strong>
+          </article>
+          <article class="metric">
+            <span>Applied</span>
+            <strong id="metricApplied">0</strong>
+          </article>
+        </section>
+
+        <section class="ops-grid">
+          <article id="profile" class="panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Profile</p>
+                <h2>Resume memory</h2>
+              </div>
+              <input id="resumeFile" type="file" accept=".txt,.md,.docx,.pdf" hidden />
+              <button id="resumeButton" class="secondary-button compact" type="button">
+                Upload
+              </button>
+            </div>
+            <div id="resumeState" class="resume-state empty-state">
+              No resume loaded.
+            </div>
+          </article>
+
+          <article id="sources" class="panel sources-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Sources</p>
+                <h2>Career pages</h2>
+              </div>
+            </div>
+            <form id="sourceForm" class="source-form">
+              <label>
+                <span>Name</span>
+                <input id="sourceName" name="name" autocomplete="off" placeholder="Company careers" required />
+              </label>
+              <label class="wide">
+                <span>URL</span>
+                <input id="sourceUrl" name="url" type="url" placeholder="https://company.com/careers" required />
+              </label>
+              <button class="icon-button add-source" type="submit" title="Add source">
+                <span aria-hidden="true">+</span>
+              </button>
+            </form>
+            <div id="sourceList" class="source-list"></div>
+          </article>
+
+          <article id="settings" class="panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Local AI</p>
+                <h2>Ollama and cadence</h2>
+              </div>
+            </div>
+            <form id="settingsForm" class="settings-form">
+              <label>
+                <span>Base URL</span>
+                <input id="ollamaBaseUrl" name="ollama_base_url" value="http://localhost:11434" />
+              </label>
+              <label>
+                <span>Model</span>
+                <input id="ollamaModel" name="ollama_model" value="llama3.1" />
+              </label>
+              <div class="inline-controls">
+                <label class="toggle">
+                  <input id="scheduleEnabled" type="checkbox" />
+                  <span>Daily scrape</span>
+                </label>
+                <label class="time-field">
+                  <span>Time</span>
+                  <input id="scheduleTime" type="time" value="08:00" />
+                </label>
+                <label class="toggle">
+                  <input id="autoAnalyze" type="checkbox" checked />
+                  <span>Auto analyze</span>
+                </label>
+              </div>
+              <button class="secondary-button compact" type="submit">
+                Save
+              </button>
+            </form>
+          </article>
+        </section>
+
+        <section id="queue" class="queue-panel">
+          <div class="queue-toolbar">
+            <div>
+              <p class="eyebrow">Opportunity queue</p>
+              <h2>Review and tailor</h2>
+            </div>
+            <div class="filters" role="group" aria-label="Job filters">
+              <button class="filter-tab active" type="button" data-status="all">All</button>
+              <button class="filter-tab" type="button" data-status="new">New</button>
+              <button class="filter-tab" type="button" data-status="reviewing">Reviewing</button>
+              <button class="filter-tab" type="button" data-status="tailor">Tailor</button>
+              <button class="filter-tab" type="button" data-status="applied">Applied</button>
+            </div>
+          </div>
+
+          <div class="job-workspace">
+            <div id="jobList" class="job-list" aria-live="polite"></div>
+            <aside id="jobDetail" class="job-detail"></aside>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/static/app.js?v=original-2" defer></script>
+  </body>
+</html>
