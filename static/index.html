@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Local Job Search Command Center</title>
-    <link rel="stylesheet" href="/static/styles.css?v=original-8" />
+    <link rel="stylesheet" href="/static/styles.css?v=original-9" />
   </head>
   <body>
     <div class="app-shell">
@@ -181,13 +181,20 @@
               <p class="eyebrow">Opportunity queue</p>
               <h2>Review and tailor</h2>
             </div>
-            <div class="filters" role="group" aria-label="Job filters">
-              <button class="filter-tab active" type="button" data-status="all">Active</button>
-              <button class="filter-tab" type="button" data-status="new">New</button>
-              <button class="filter-tab" type="button" data-status="reviewing">Reviewing</button>
-              <button class="filter-tab" type="button" data-status="tailor">Tailor</button>
-              <button class="filter-tab" type="button" data-status="applied">Applied</button>
-              <button class="filter-tab" type="button" data-status="archived">Archived</button>
+            <div class="queue-controls">
+              <button id="refilterButton" class="secondary-button compact" type="button">
+                <span aria-hidden="true">F</span>
+                Focus queue
+              </button>
+              <div class="filters" role="group" aria-label="Job filters">
+                <button class="filter-tab active" type="button" data-status="all">Active</button>
+                <button class="filter-tab" type="button" data-status="new">New</button>
+                <button class="filter-tab" type="button" data-status="reviewing">Reviewing</button>
+                <button class="filter-tab" type="button" data-status="tailor">Tailor</button>
+                <button class="filter-tab" type="button" data-status="applied">Applied</button>
+                <button class="filter-tab" type="button" data-status="filtered">Filtered</button>
+                <button class="filter-tab" type="button" data-status="archived">Archived</button>
+              </div>
             </div>
           </div>
 
@@ -200,6 +207,6 @@
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/static/app.js?v=original-8" defer></script>
+    <script src="/static/app.js?v=original-9" defer></script>
   </body>
 </html>

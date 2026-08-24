@@ -18,6 +18,7 @@ def main() -> None:
         from bs4 import BeautifulSoup
 
         from jobsearch.main import _upsert_job, app
+        from jobsearch.relevance import assess_job_relevance
         from jobsearch.scraper import _jobs_from_greenhouse, _jobs_from_lever, _jobs_from_links
 
         lever_jobs = _jobs_from_lever(
@@ -80,6 +81,26 @@ def main() -> None:
         )
         assert len(generic_jobs) == 1
         assert generic_jobs[0]["title"].startswith("Backend Engineer")
+
+        good_relevance = assess_job_relevance(
+            "Python backend engineer with React, SQL, testing, and security experience.",
+            {
+                "title": "Software Engineer",
+                "description": "Build Python APIs with React, SQL, testing, and security workflows.",
+            },
+        )
+        assert good_relevance["relevance_score"] >= 45
+        assert good_relevance["should_filter"] is False
+
+        bad_relevance = assess_job_relevance(
+            "Python backend engineer with React, SQL, testing, and security experience.",
+            {
+                "title": "Adjunct Faculty - English",
+                "description": "Teach composition courses and advise students.",
+            },
+        )
+        assert bad_relevance["relevance_score"] < 45
+        assert bad_relevance["should_filter"] is True
 
         with TestClient(app) as client:
             settings = client.get("/api/settings")
@@ -191,6 +212,34 @@ def main() -> None:
             jobs = client.get("/api/jobs")
             assert jobs.status_code == 200
             assert len(jobs.json()) == 1
+
+            filtered_id, filtered_created = _upsert_job(
+                source.json(),
+                {
+                    "title": "Adjunct Faculty - English",
+                    "company": "Example",
+                    "location": "Orem",
+                    "url": "https://example.com/jobs/adjunct-faculty",
+                    "description": "Teach first-year composition courses and advise students.",
+                },
+            )
+            assert filtered_created is True
+            filtered_job = client.get(f"/api/jobs/{filtered_id}")
+            assert filtered_job.status_code == 200
+            assert filtered_job.json()["status"] == "filtered"
+            assert filtered_job.json()["relevance_score"] < 45
+
+            active_jobs = client.get("/api/jobs?status=all")
+            assert active_jobs.status_code == 200
+            assert len(active_jobs.json()) == 1
+
+            filtered_jobs = client.get("/api/jobs?status=filtered")
+            assert filtered_jobs.status_code == 200
+            assert len(filtered_jobs.json()) == 1
+
+            refiltered = client.post("/api/jobs/refilter/run")
+            assert refiltered.status_code == 200
+            assert refiltered.json()["reviewed"] >= 1
 
             archived_id, archived_created = _upsert_job(
                 source.json(),

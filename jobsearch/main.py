@@ -17,6 +17,7 @@ from jobsearch.db import get_connection, init_db, now_iso, row_to_dict, rows_to_
 from jobsearch.interviews import evaluate_interview, generate_interview
 from jobsearch.market import analyze_market_position, resume_evidence_summary
 from jobsearch.ollama_client import OllamaClient
+from jobsearch.relevance import DEFAULT_MIN_SCORE, assess_job_relevance
 from jobsearch.resume_parser import extract_resume_text
 from jobsearch.scraper import scrape_source
 
@@ -162,7 +163,7 @@ def _market_job_sample(limit: int = 28) -> list[dict[str, Any]]:
             """
             SELECT *
             FROM jobs
-            WHERE status != 'archived'
+            WHERE status NOT IN ('archived', 'filtered')
             ORDER BY COALESCE(fit_score, -1) DESC, last_seen_at DESC
             LIMIT ?
             """,
@@ -209,6 +210,10 @@ def _get_job(job_id: int) -> dict[str, Any]:
     return row_to_dict(row) or {}
 
 
+def _relevance_status(assessment: dict[str, Any]) -> str:
+    return "filtered" if assessment.get("should_filter") else "new"
+
+
 def _get_interview(interview_id: int) -> dict[str, Any]:
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM interviews WHERE id = ?", (interview_id,)).fetchone()
@@ -231,8 +236,18 @@ def _latest_interview_for_job(job_id: int) -> dict[str, Any] | None:
     return row_to_dict(row) if row else None
 
 
-def _upsert_job(source: dict[str, Any], job: dict[str, Any]) -> tuple[int, bool]:
+def _upsert_job(
+    source: dict[str, Any],
+    job: dict[str, Any],
+    resume_text: str | None = None,
+) -> tuple[int, bool]:
     timestamp = now_iso()
+    assessment = assess_job_relevance(
+        resume_text if resume_text is not None else _get_latest_resume_text(),
+        job,
+        min_score=DEFAULT_MIN_SCORE,
+    )
+    incoming_status = _relevance_status(assessment)
     with get_connection() as conn:
         existing = conn.execute("SELECT id FROM jobs WHERE url = ?", (job["url"],)).fetchone()
         if existing:
@@ -250,7 +265,15 @@ def _upsert_job(source: dict[str, Any], job: dict[str, Any]) -> tuple[int, bool]
                         ELSE description
                     END,
                     scraped_at = ?,
-                    last_seen_at = ?
+                    last_seen_at = ?,
+                    status = CASE
+                        WHEN status IN ('new', 'filtered') THEN ?
+                        ELSE status
+                    END,
+                    relevance_score = ?,
+                    relevance_label = ?,
+                    relevance_reason = ?,
+                    relevance_json = ?
                 WHERE id = ?
                 """,
                 (
@@ -263,6 +286,11 @@ def _upsert_job(source: dict[str, Any], job: dict[str, Any]) -> tuple[int, bool]
                     job.get("description") or "",
                     timestamp,
                     timestamp,
+                    incoming_status,
+                    assessment["relevance_score"],
+                    assessment["relevance_label"],
+                    assessment["relevance_reason"],
+                    assessment["relevance_json"],
                     job_id,
                 ),
             )
@@ -280,8 +308,13 @@ def _upsert_job(source: dict[str, Any], job: dict[str, Any]) -> tuple[int, bool]
                 description,
                 scraped_at,
                 first_seen_at,
-                last_seen_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_seen_at,
+                status,
+                relevance_score,
+                relevance_label,
+                relevance_reason,
+                relevance_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 source["id"],
@@ -294,6 +327,11 @@ def _upsert_job(source: dict[str, Any], job: dict[str, Any]) -> tuple[int, bool]
                 timestamp,
                 timestamp,
                 timestamp,
+                incoming_status,
+                assessment["relevance_score"],
+                assessment["relevance_label"],
+                assessment["relevance_reason"],
+                assessment["relevance_json"],
             ),
         )
         return int(cursor.lastrowid), True
@@ -361,11 +399,13 @@ def _run_scrape_cycle(analyze: bool = False) -> dict[str, Any]:
         "sources": len(sources),
         "new_jobs": 0,
         "updated_jobs": 0,
+        "filtered_jobs": 0,
         "analyzed_jobs": 0,
         "errors": [],
     }
 
     new_job_ids: list[int] = []
+    resume_text = _get_latest_resume_text()
     for source in sources:
         result = scrape_source(source["name"], source["url"])
         with get_connection() as conn:
@@ -379,10 +419,14 @@ def _run_scrape_cycle(analyze: bool = False) -> dict[str, Any]:
             continue
 
         for job in result.jobs:
-            job_id, created = _upsert_job(source, job)
+            job_id, created = _upsert_job(source, job, resume_text=resume_text)
             if created:
-                new_job_ids.append(job_id)
-                summary["new_jobs"] += 1
+                stored_job = _get_job(job_id)
+                if stored_job.get("status") == "filtered":
+                    summary["filtered_jobs"] += 1
+                else:
+                    new_job_ids.append(job_id)
+                    summary["new_jobs"] += 1
             else:
                 summary["updated_jobs"] += 1
 
@@ -616,7 +660,7 @@ def list_jobs(status: str | None = None, priority: str | None = None, limit: int
     clauses: list[str] = []
     params: list[Any] = []
     if not status or status == "all":
-        clauses.append("status != 'archived'")
+        clauses.append("status NOT IN ('archived', 'filtered')")
     elif status != "all":
         clauses.append("status = ?")
         params.append(status)
@@ -652,7 +696,7 @@ def analyze_new(limit: int = 1) -> dict[str, Any]:
             """
             SELECT id FROM jobs
             WHERE analysis_status IN ('pending', 'heuristic')
-              AND status != 'archived'
+              AND status NOT IN ('archived', 'filtered')
             ORDER BY last_seen_at DESC
             LIMIT ?
             """,
@@ -696,12 +740,71 @@ def generate_market_report(payload: MarketReportRequest) -> dict[str, Any]:
 
 @app.patch("/api/jobs/{job_id}/status")
 def update_job_status(job_id: int, payload: JobStatusUpdate) -> dict[str, Any]:
-    allowed = {"new", "reviewing", "tailor", "applied", "interviewing", "rejected", "archived"}
+    allowed = {"new", "reviewing", "tailor", "applied", "interviewing", "rejected", "archived", "filtered"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Unknown status")
     with get_connection() as conn:
         conn.execute("UPDATE jobs SET status = ? WHERE id = ?", (payload.status, job_id))
     return _shape_job(_get_job(job_id))
+
+
+@app.post("/api/jobs/refilter/run")
+def refilter_jobs() -> dict[str, Any]:
+    resume_text = _get_latest_resume_text()
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM jobs
+            WHERE status IN ('new', 'filtered')
+            ORDER BY last_seen_at DESC
+            """
+        ).fetchall()
+
+    summary = {
+        "reviewed": 0,
+        "kept": 0,
+        "filtered": 0,
+        "restored": 0,
+        "threshold": DEFAULT_MIN_SCORE,
+    }
+    timestamp = now_iso()
+    for row in rows:
+        job = row_to_dict(row) or {}
+        assessment = assess_job_relevance(resume_text, job, min_score=DEFAULT_MIN_SCORE)
+        current_status = str(job.get("status") or "new")
+        next_status = _relevance_status(assessment)
+        if current_status == "filtered" and next_status == "new":
+            summary["restored"] += 1
+        elif current_status != "filtered" and next_status == "filtered":
+            summary["filtered"] += 1
+        else:
+            summary["kept"] += 1
+        summary["reviewed"] += 1
+        with get_connection() as conn:
+            conn.execute(
+                """
+                UPDATE jobs
+                SET status = ?,
+                    relevance_score = ?,
+                    relevance_label = ?,
+                    relevance_reason = ?,
+                    relevance_json = ?,
+                    last_seen_at = last_seen_at,
+                    scraped_at = CASE WHEN scraped_at IS NULL THEN ? ELSE scraped_at END
+                WHERE id = ?
+                """,
+                (
+                    next_status,
+                    assessment["relevance_score"],
+                    assessment["relevance_label"],
+                    assessment["relevance_reason"],
+                    assessment["relevance_json"],
+                    timestamp,
+                    job["id"],
+                ),
+            )
+    return summary
 
 
 @app.get("/api/jobs/{job_id}/interviews/latest")
@@ -843,19 +946,22 @@ def complete_interview(interview_id: int, payload: InterviewAnswersUpdate) -> di
 @app.get("/api/metrics")
 def metrics() -> dict[str, Any]:
     with get_connection() as conn:
-        total = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status != 'archived'").fetchone()["count"]
+        active_clause = "status NOT IN ('archived', 'filtered')"
+        total = conn.execute(f"SELECT COUNT(*) AS count FROM jobs WHERE {active_clause}").fetchone()["count"]
         high = conn.execute(
-            "SELECT COUNT(*) AS count FROM jobs WHERE priority = 'high' AND status != 'archived'"
+            f"SELECT COUNT(*) AS count FROM jobs WHERE priority = 'high' AND {active_clause}"
         ).fetchone()["count"]
         applied = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = 'applied'").fetchone()["count"]
         avg_row = conn.execute(
-            "SELECT AVG(fit_score) AS avg_fit FROM jobs WHERE fit_score IS NOT NULL AND status != 'archived'"
+            f"SELECT AVG(fit_score) AS avg_fit FROM jobs WHERE fit_score IS NOT NULL AND {active_clause}"
         ).fetchone()
         new_count = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = 'new'").fetchone()["count"]
+        filtered_count = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = 'filtered'").fetchone()["count"]
     return {
         "total_jobs": total,
         "high_priority": high,
         "applied": applied,
         "new_jobs": new_count,
+        "filtered_jobs": filtered_count,
         "average_fit": round(float(avg_row["avg_fit"] or 0)),
     }

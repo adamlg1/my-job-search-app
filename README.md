@@ -7,6 +7,7 @@ A local-first web dashboard for scraping job postings, comparing them against yo
 - Stores your uploaded resume in a local SQLite database.
 - Scrapes configured job-source URLs with `requests` and `BeautifulSoup`.
 - Reads structured `JobPosting` JSON-LD when a career page provides it, with a link-based fallback for simpler pages.
+- Applies a fast local focus filter so non-adjacent roles stay out of the active queue and land in a separate Filtered view.
 - Uses your local Ollama instance for fit score, callback likelihood, resume tailoring tips, missing keywords, and an application positioning angle.
 - Generates role-specific mock interview questions from a posting and your resume.
 - Scores completed mock interviews with hiring-manager-style feedback, answer coaching, improvement drills, and a move-forward decision.

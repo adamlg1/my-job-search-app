@@ -158,6 +158,7 @@ label span,
 .topbar,
 .panel-heading,
 .queue-toolbar,
+.queue-controls,
 .job-card-top,
 .detail-actions,
 .source-row,
@@ -211,9 +212,14 @@ h3 {
 
 .top-actions,
 .filters,
+.queue-controls,
 .status-actions {
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.queue-controls {
+  justify-content: flex-end;
 }
 
 .primary-button,
@@ -624,7 +630,7 @@ textarea:focus {
 
 .insight-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -967,6 +973,11 @@ textarea:focus {
   .queue-toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .queue-controls {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   .metric-grid {

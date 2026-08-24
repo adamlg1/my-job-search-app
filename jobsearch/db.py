@@ -124,6 +124,10 @@ def init_db() -> None:
                 analysis_status TEXT NOT NULL DEFAULT 'pending',
                 analysis_error TEXT,
                 analyzed_at TEXT,
+                relevance_score INTEGER,
+                relevance_label TEXT,
+                relevance_reason TEXT,
+                relevance_json TEXT,
                 FOREIGN KEY (source_id) REFERENCES job_sources(id) ON DELETE SET NULL
             );
 
@@ -168,3 +172,16 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_market_reports_created ON market_reports(created_at);
             """
         )
+        existing_job_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        job_column_migrations = {
+            "relevance_score": "ALTER TABLE jobs ADD COLUMN relevance_score INTEGER",
+            "relevance_label": "ALTER TABLE jobs ADD COLUMN relevance_label TEXT",
+            "relevance_reason": "ALTER TABLE jobs ADD COLUMN relevance_reason TEXT",
+            "relevance_json": "ALTER TABLE jobs ADD COLUMN relevance_json TEXT",
+        }
+        for column, statement in job_column_migrations.items():
+            if column not in existing_job_columns:
+                conn.execute(statement)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_relevance_score ON jobs(relevance_score)")

@@ -224,10 +224,15 @@ function jobTags(job) {
   const priority = job.priority || "pending";
   const status = job.status || "new";
   const analysis = job.analysis_status || "pending";
+  const relevanceLabel = job.relevance_label || "unscored";
+  const relevanceClass =
+    relevanceLabel === "strong" ? "high" : relevanceLabel === "adjacent" ? "medium" : relevanceLabel === "unscored" ? "" : "low";
+  const relevanceScore = job.relevance_score === null || job.relevance_score === undefined ? "--" : job.relevance_score;
   return `
     <span class="tag ${priority}">${escapeHtml(priority)}</span>
     <span class="tag">${escapeHtml(status)}</span>
     <span class="tag">${escapeHtml(analysis)}</span>
+    <span class="tag ${relevanceClass}">focus ${escapeHtml(relevanceScore)}</span>
   `;
 }
 
@@ -246,9 +251,9 @@ function renderJobs() {
     .map((job) => {
       const selected = job.id === state.selectedJobId ? "selected" : "";
       const fit = job.fit_score ?? 0;
-      const isArchived = job.status === "archived";
-      const nextStatus = isArchived ? "new" : "archived";
-      const actionLabel = isArchived ? "Restore" : "Dismiss";
+      const isHidden = job.status === "archived" || job.status === "filtered";
+      const nextStatus = isHidden ? "new" : "archived";
+      const actionLabel = isHidden ? "Restore" : "Dismiss";
       return `
         <article class="job-card ${selected}" data-job-id="${job.id}">
           <button class="job-card-main" type="button" data-select-job>
@@ -262,7 +267,7 @@ function renderJobs() {
           </button>
           <div class="job-card-footer">
             <div class="tag-row">${jobTags(job)}</div>
-            <button class="secondary-button compact queue-action ${isArchived ? "restore-action" : "dismiss-action"}" type="button" data-job-status-action="${nextStatus}">
+            <button class="secondary-button compact queue-action ${isHidden ? "restore-action" : "dismiss-action"}" type="button" data-job-status-action="${nextStatus}">
               ${actionLabel}
             </button>
           </div>
@@ -513,10 +518,11 @@ function renderJobDetail() {
     return;
   }
 
-  const statusOptions = ["new", "reviewing", "tailor", "applied", "interviewing", "rejected"];
-  const isArchived = job.status === "archived";
-  const archiveNextStatus = isArchived ? "new" : "archived";
-  const archiveLabel = isArchived ? "Restore to queue" : "Dismiss";
+  const statusOptions = ["new", "reviewing", "tailor", "applied", "interviewing", "rejected", "filtered"];
+  const isHidden = job.status === "archived" || job.status === "filtered";
+  const archiveNextStatus = isHidden ? "new" : "archived";
+  const archiveLabel = isHidden ? "Restore to queue" : "Dismiss";
+  const relevanceScore = job.relevance_score === null || job.relevance_score === undefined ? "--" : `${job.relevance_score}%`;
   container.innerHTML = `
     <div class="detail-header">
       <div class="tag-row">${jobTags(job)}</div>
@@ -533,8 +539,8 @@ function renderJobDetail() {
           <span aria-hidden="true">O</span>
           Open posting
         </a>
-        <button class="secondary-button ${isArchived ? "" : "danger-button"}" type="button" data-job-status-action="${archiveNextStatus}">
-          <span aria-hidden="true">${isArchived ? "R" : "X"}</span>
+        <button class="secondary-button ${isHidden ? "" : "danger-button"}" type="button" data-job-status-action="${archiveNextStatus}">
+          <span aria-hidden="true">${isHidden ? "R" : "X"}</span>
           ${archiveLabel}
         </button>
       </div>
@@ -548,6 +554,10 @@ function renderJobDetail() {
       <div class="insight">
         <span>Callback likelihood</span>
         <strong>${scoreText(job.callback_likelihood)}</strong>
+      </div>
+      <div class="insight">
+        <span>Role relevance</span>
+        <strong>${escapeHtml(relevanceScore)}</strong>
       </div>
     </div>
 
@@ -575,6 +585,11 @@ function renderJobDetail() {
     <div class="analysis-section">
       <h3>Positioning</h3>
       <p>${escapeHtml(job.positioning || "No positioning angle yet.")}</p>
+    </div>
+
+    <div class="analysis-section">
+      <h3>Focus filter</h3>
+      <p>${escapeHtml(job.relevance_reason || "This role has not been scored by the focus filter yet.")}</p>
     </div>
 
     ${renderInterviewSection(job)}
@@ -922,7 +937,10 @@ function bindEvents() {
       const errorText = errorCount
         ? ` ${errorCount} source${errorCount === 1 ? "" : "s"} had errors.`
         : "";
-      showToast(`Scrape complete: ${result.new_jobs} new, ${result.updated_jobs} updated.${errorText}`);
+      const filteredText = result.filtered_jobs
+        ? ` ${result.filtered_jobs} filtered out as non-adjacent.`
+        : "";
+      showToast(`Scrape complete: ${result.new_jobs} new, ${result.updated_jobs} updated.${filteredText}${errorText}`);
     } catch (error) {
       showToast(`Scrape failed: ${error.message}`);
     } finally {
@@ -950,6 +968,27 @@ function bindEvents() {
       );
     } catch (error) {
       showToast(`Analysis failed: ${error.message}`);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  $("#refilterButton").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    try {
+      setBusy(button, true, "Focusing");
+      const result = await api("/api/jobs/refilter/run", { method: "POST" });
+      state.metrics = await api("/api/metrics");
+      await refreshJobs();
+      renderMetrics();
+      renderJobs();
+      renderJobDetail();
+      showToast(
+        `Focus pass complete: ${result.filtered} filtered, ${result.restored} restored, ${result.kept} unchanged.`,
+        6500,
+      );
+    } catch (error) {
+      showToast(`Focus filter failed: ${error.message}`);
     } finally {
       setBusy(button, false);
     }
