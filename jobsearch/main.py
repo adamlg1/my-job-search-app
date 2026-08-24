@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from jobsearch.analysis import analyze_with_ollama
 from jobsearch.db import get_connection, init_db, now_iso, row_to_dict, rows_to_dicts
 from jobsearch.interviews import evaluate_interview, generate_interview
+from jobsearch.market import analyze_market_position, resume_evidence_summary
 from jobsearch.ollama_client import OllamaClient
 from jobsearch.resume_parser import extract_resume_text
 from jobsearch.scraper import scrape_source
@@ -74,6 +75,10 @@ class InterviewAnswersUpdate(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
 
 
+class MarketReportRequest(BaseModel):
+    context_note: str = Field(default="", max_length=2500)
+
+
 def _json_list(value: str | None) -> list[str]:
     if not value:
         return []
@@ -111,6 +116,29 @@ def _shape_interview(row: dict[str, Any]) -> dict[str, Any]:
     return shaped
 
 
+def _shape_market_report(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    shaped = dict(row)
+    report = _json_dict(shaped.pop("report_json", None))
+    summary = str(report.get("summary") or "")
+    heuristic_prefix = "This is a heuristic market read because local Ollama did not return a full report. "
+    if summary.startswith(heuristic_prefix):
+        summary = summary.removeprefix(heuristic_prefix)
+    if " Local model note:" in summary:
+        summary = summary.split(" Local model note:", 1)[0].strip()
+    if summary:
+        report["summary"] = summary
+    report.setdefault("current_market_identity", "")
+    report.setdefault("experience_evidence", [])
+    report.setdefault("best_fit_roles", [])
+    report.setdefault("stretch_roles", [])
+    report.setdefault("poor_fit_roles", [])
+    report.setdefault("commodity_strength", "moderate")
+    report.setdefault("commodity_read", "")
+    return {**shaped, **report}
+
+
 def _get_settings() -> dict[str, Any]:
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
@@ -126,6 +154,51 @@ def _get_latest_resume_text() -> str:
             "SELECT extracted_text FROM resumes ORDER BY uploaded_at DESC, id DESC LIMIT 1"
         ).fetchone()
     return str(row["extracted_text"] or "") if row else ""
+
+
+def _market_job_sample(limit: int = 28) -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM jobs
+            WHERE status != 'archived'
+            ORDER BY COALESCE(fit_score, -1) DESC, last_seen_at DESC
+            LIMIT ?
+            """,
+            (max(1, min(limit, 50)),),
+        ).fetchall()
+    return [_shape_job(row_to_dict(row) or {}) for row in rows]
+
+
+def _save_market_report(context_note: str, report: dict[str, Any]) -> dict[str, Any]:
+    timestamp = now_iso()
+    stored_report = {key: value for key, value in report.items() if key != "market_json"}
+    report_json = json.dumps(stored_report)
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO market_reports (
+                context_note,
+                report_json,
+                market_status,
+                market_error,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                context_note,
+                report_json,
+                report.get("market_status", "analyzed"),
+                report.get("market_error"),
+                timestamp,
+            ),
+        )
+        row = conn.execute(
+            "SELECT * FROM market_reports WHERE id = ?",
+            (int(cursor.lastrowid),),
+        ).fetchone()
+    return _shape_market_report(row_to_dict(row) or {}) or {}
 
 
 def _get_job(job_id: int) -> dict[str, Any]:
@@ -542,7 +615,9 @@ def run_scrape(payload: ScrapeRunRequest) -> dict[str, Any]:
 def list_jobs(status: str | None = None, priority: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
     clauses: list[str] = []
     params: list[Any] = []
-    if status and status != "all":
+    if not status or status == "all":
+        clauses.append("status != 'archived'")
+    elif status != "all":
         clauses.append("status = ?")
         params.append(status)
     if priority and priority != "all":
@@ -571,21 +646,52 @@ def analyze_job(job_id: int) -> dict[str, Any]:
 
 
 @app.post("/api/jobs/analyze-new")
-def analyze_new(limit: int = 10) -> dict[str, Any]:
+def analyze_new(limit: int = 1) -> dict[str, Any]:
     with get_connection() as conn:
         rows = conn.execute(
             """
             SELECT id FROM jobs
             WHERE analysis_status IN ('pending', 'heuristic')
+              AND status != 'archived'
             ORDER BY last_seen_at DESC
             LIMIT ?
             """,
-            (max(1, min(limit, 25)),),
+            (max(1, min(limit, 10)),),
         ).fetchall()
     analyzed: list[dict[str, Any]] = []
     for row in rows:
         analyzed.append(_analyze_job(int(row["id"])))
     return {"count": len(analyzed), "jobs": analyzed}
+
+
+@app.get("/api/market-report/latest")
+def latest_market_report() -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT *
+            FROM market_reports
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+    report = _shape_market_report(row_to_dict(row) or {}) if row else None
+    if report is not None and not report.get("experience_evidence"):
+        report["experience_evidence"] = resume_evidence_summary(_get_latest_resume_text())
+    return report
+
+
+@app.post("/api/market-report/generate")
+def generate_market_report(payload: MarketReportRequest) -> dict[str, Any]:
+    settings = _get_settings()
+    report = analyze_market_position(
+        resume_text=_get_latest_resume_text(),
+        jobs=_market_job_sample(),
+        context_note=payload.context_note.strip(),
+        base_url=str(settings["ollama_base_url"]),
+        model=str(settings["ollama_model"]),
+    )
+    return _save_market_report(payload.context_note.strip(), report)
 
 
 @app.patch("/api/jobs/{job_id}/status")
@@ -737,10 +843,14 @@ def complete_interview(interview_id: int, payload: InterviewAnswersUpdate) -> di
 @app.get("/api/metrics")
 def metrics() -> dict[str, Any]:
     with get_connection() as conn:
-        total = conn.execute("SELECT COUNT(*) AS count FROM jobs").fetchone()["count"]
-        high = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE priority = 'high'").fetchone()["count"]
+        total = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status != 'archived'").fetchone()["count"]
+        high = conn.execute(
+            "SELECT COUNT(*) AS count FROM jobs WHERE priority = 'high' AND status != 'archived'"
+        ).fetchone()["count"]
         applied = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = 'applied'").fetchone()["count"]
-        avg_row = conn.execute("SELECT AVG(fit_score) AS avg_fit FROM jobs WHERE fit_score IS NOT NULL").fetchone()
+        avg_row = conn.execute(
+            "SELECT AVG(fit_score) AS avg_fit FROM jobs WHERE fit_score IS NOT NULL AND status != 'archived'"
+        ).fetchone()
         new_count = conn.execute("SELECT COUNT(*) AS count FROM jobs WHERE status = 'new'").fetchone()["count"]
     return {
         "total_jobs": total,

@@ -5,6 +5,7 @@ const state = {
   jobs: [],
   metrics: null,
   ollama: null,
+  marketReport: null,
   selectedJobId: null,
   statusFilter: "all",
   interviewsByJob: {},
@@ -46,12 +47,12 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-function showToast(message) {
+function showToast(message, duration = 3200) {
   const toast = $("#toast");
   toast.textContent = message;
   toast.classList.add("visible");
   window.clearTimeout(showToast.timer);
-  showToast.timer = window.setTimeout(() => toast.classList.remove("visible"), 3200);
+  showToast.timer = window.setTimeout(() => toast.classList.remove("visible"), duration);
 }
 
 function setBusy(button, busy, label) {
@@ -96,18 +97,20 @@ function arrayBufferToBase64(buffer) {
 }
 
 async function refreshAll() {
-  const [settings, resume, sources, metrics, ollama] = await Promise.all([
+  const [settings, resume, sources, metrics, ollama, marketReport] = await Promise.all([
     api("/api/settings"),
     api("/api/resume/latest"),
     api("/api/sources"),
     api("/api/metrics"),
     api("/api/ollama"),
+    api("/api/market-report/latest"),
   ]);
   state.settings = settings;
   state.resume = resume;
   state.sources = sources;
   state.metrics = metrics;
   state.ollama = ollama;
+  state.marketReport = marketReport;
   await refreshJobs();
   renderAll();
   await loadSelectedInterview();
@@ -130,6 +133,7 @@ function renderAll() {
   renderSources();
   renderSettings();
   renderOllama();
+  renderMarketReport();
   renderJobs();
   renderJobDetail();
 }
@@ -242,19 +246,27 @@ function renderJobs() {
     .map((job) => {
       const selected = job.id === state.selectedJobId ? "selected" : "";
       const fit = job.fit_score ?? 0;
+      const isArchived = job.status === "archived";
+      const nextStatus = isArchived ? "new" : "archived";
+      const actionLabel = isArchived ? "Restore" : "Dismiss";
       return `
-        <button class="job-card ${selected}" type="button" data-job-id="${job.id}">
-          <div class="job-card-top">
-            <div>
-              <h3 class="job-title">${escapeHtml(job.title)}</h3>
-              <p class="job-meta">${escapeHtml(job.company || "Unknown company")} ${job.location ? `- ${escapeHtml(job.location)}` : ""}</p>
+        <article class="job-card ${selected}" data-job-id="${job.id}">
+          <button class="job-card-main" type="button" data-select-job>
+            <div class="job-card-top">
+              <div>
+                <h3 class="job-title">${escapeHtml(job.title)}</h3>
+                <p class="job-meta">${escapeHtml(job.company || "Unknown company")} ${job.location ? `- ${escapeHtml(job.location)}` : ""}</p>
+              </div>
+              <div class="score" style="--score: ${fit}">${job.fit_score === null || job.fit_score === undefined ? "--" : fit}</div>
             </div>
-            <div class="score" style="--score: ${fit}">${job.fit_score === null || job.fit_score === undefined ? "--" : fit}</div>
-          </div>
+          </button>
           <div class="job-card-footer">
-            ${jobTags(job)}
+            <div class="tag-row">${jobTags(job)}</div>
+            <button class="secondary-button compact queue-action ${isArchived ? "restore-action" : "dismiss-action"}" type="button" data-job-status-action="${nextStatus}">
+              ${actionLabel}
+            </button>
           </div>
-        </button>
+        </article>
       `;
     })
     .join("");
@@ -264,11 +276,233 @@ function selectedJob() {
   return state.jobs.find((job) => job.id === state.selectedJobId) || null;
 }
 
+async function updateJobStatus(jobId, nextStatus) {
+  const previousSelectedId = state.selectedJobId;
+  const updated = await api(`/api/jobs/${jobId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: nextStatus }),
+  });
+  state.metrics = await api("/api/metrics");
+  await refreshJobs();
+  renderMetrics();
+  renderJobs();
+  renderJobDetail();
+  if (state.selectedJobId && state.selectedJobId !== previousSelectedId) {
+    await loadSelectedInterview();
+  }
+  return updated;
+}
+
 function renderList(items, emptyText) {
   if (!items || !items.length) {
     return `<p class="small-muted">${escapeHtml(emptyText)}</p>`;
   }
   return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+}
+
+function renderValueLevers(levers) {
+  if (!levers || !levers.length) {
+    return `<p class="small-muted">No value levers generated yet.</p>`;
+  }
+  return `
+    <div class="market-card-grid">
+      ${levers
+        .map(
+          (lever) => `
+            <article class="market-card">
+              <div class="section-title-row">
+                <h3>${escapeHtml(lever.move || "Value move")}</h3>
+                <span class="tag medium">${escapeHtml(lever.time_horizon || "medium")}</span>
+              </div>
+              <p>${escapeHtml(lever.why_it_raises_value || "")}</p>
+              <div class="listen-for">
+                <span>${escapeHtml(lever.evidence_to_add || "Add truthful evidence that proves this move.")}</span>
+              </div>
+            </article>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderNarratives(narratives) {
+  if (!narratives || !narratives.length) {
+    return `<p class="small-muted">No resume narratives generated yet.</p>`;
+  }
+  return `
+    <div class="narrative-grid">
+      ${narratives
+        .map(
+          (narrative) => `
+            <article class="narrative-card">
+              <div>
+                <h3>${escapeHtml(narrative.name || "Resume narrative")}</h3>
+                <div class="tag-row">
+                  ${(narrative.target_roles || []).map((role) => `<span class="tag">${escapeHtml(role)}</span>`).join("")}
+                </div>
+              </div>
+              <p>${escapeHtml(narrative.story || "")}</p>
+              <div class="analysis-section">
+                <h3>Resume changes</h3>
+                ${renderList(narrative.resume_changes, "No changes listed.")}
+              </div>
+              <div class="analysis-section">
+                <h3>Risk</h3>
+                <p>${escapeHtml(narrative.risk || "No risk noted.")}</p>
+              </div>
+            </article>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderRoleLanes(items, emptyText, kind) {
+  if (!items || !items.length) {
+    return `<p class="small-muted">${escapeHtml(emptyText)}</p>`;
+  }
+  return `
+    <div class="lane-list">
+      ${items
+        .map((item) => {
+          const title = item.role_family || "Role lane";
+          const body = item.why_fit || item.why_stretch || item.why_not_fit || "";
+          const support = item.evidence || item.gap_to_close || "";
+          return `
+            <article class="lane-card ${kind}">
+              <h3>${escapeHtml(title)}</h3>
+              <p>${escapeHtml(body)}</p>
+              ${
+                support
+                  ? `<div class="listen-for"><span>${escapeHtml(support)}</span></div>`
+                  : ""
+              }
+              ${
+                item.confidence
+                  ? `<span class="tag ${item.confidence === "high" ? "high" : "medium"}">${escapeHtml(item.confidence)} confidence</span>`
+                  : ""
+              }
+            </article>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderExperienceEvidence(items) {
+  if (!items || !items.length) {
+    return `<p class="small-muted">Generate a new report to pull specific resume evidence into the market read.</p>`;
+  }
+  return `
+    <div class="experience-evidence-grid">
+      ${items
+        .map(
+          (item) => `
+            <article class="evidence-card">
+              <p>${escapeHtml(item.experience || "")}</p>
+              <div class="listen-for">
+                <span>${escapeHtml(item.market_signal || "No market signal returned.")}</span>
+                <span>${escapeHtml(item.supports || "No role support returned.")}</span>
+              </div>
+            </article>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderMarketReport() {
+  const container = $("#marketReportState");
+  if (!container) return;
+  const report = state.marketReport;
+  if (!report) {
+    container.innerHTML = `<div class="detail-empty compact-empty">No market report yet.</div>`;
+    return;
+  }
+
+  const status = report.market_status || "analyzed";
+  const commodityStrength = ["weak", "moderate", "strong"].includes(report.commodity_strength)
+    ? report.commodity_strength
+    : "moderate";
+  container.innerHTML = `
+    <div class="market-report-header">
+      <div>
+        <div class="tag-row">
+          <span class="tag ${status === "heuristic" ? "medium" : "high"}">${escapeHtml(status)}</span>
+          <span class="tag">${escapeHtml(compactDate(report.created_at))}</span>
+        </div>
+        <h3>Market read</h3>
+        <p>${escapeHtml(report.summary || "No summary returned.")}</p>
+      </div>
+    </div>
+
+    <div class="market-baseline-grid">
+      <article class="market-card baseline-card">
+        <span>Current market identity</span>
+        <p>${escapeHtml(report.current_market_identity || "Generate a new report to get an explicit current-position read.")}</p>
+      </article>
+      <article class="market-card baseline-card commodity-${commodityStrength}">
+        <span>Commodity strength</span>
+        <strong>${escapeHtml(commodityStrength)}</strong>
+        <p>${escapeHtml(report.commodity_read || "Generate a new report to get a commodity-strength read.")}</p>
+      </article>
+    </div>
+
+    <div class="analysis-section">
+      <h3>Specific resume evidence</h3>
+      ${renderExperienceEvidence(report.experience_evidence)}
+    </div>
+
+    <div class="role-lane-grid">
+      <section class="analysis-section">
+        <h3>Best fit now</h3>
+        ${renderRoleLanes(report.best_fit_roles, "No best-fit lanes returned.", "best")}
+      </section>
+      <section class="analysis-section">
+        <h3>Stretch fits</h3>
+        ${renderRoleLanes(report.stretch_roles, "No stretch lanes returned.", "stretch")}
+      </section>
+      <section class="analysis-section">
+        <h3>Not a fit yet</h3>
+        ${renderRoleLanes(report.poor_fit_roles, "No poor-fit lanes returned.", "poor")}
+      </section>
+    </div>
+
+    <div class="market-two-column">
+      <div class="analysis-section">
+        <h3>Employer view</h3>
+        ${renderList(report.employer_view, "No employer perceptions listed.")}
+      </div>
+      <div class="analysis-section">
+        <h3>Commodity position</h3>
+        <p>${escapeHtml(report.market_commodity_position || "No commodity read returned.")}</p>
+      </div>
+    </div>
+
+    <div class="analysis-section">
+      <h3>Commoditized signals</h3>
+      ${renderList(report.commoditized_signals, "No commoditized signals listed.")}
+    </div>
+
+    <div class="analysis-section">
+      <h3>Where value increases</h3>
+      ${renderValueLevers(report.value_levers)}
+    </div>
+
+    <div class="analysis-section">
+      <h3>Possible resume narratives</h3>
+      ${renderNarratives(report.resume_narratives)}
+    </div>
+
+    <div class="analysis-section">
+      <h3>Best next move</h3>
+      <p>${escapeHtml(report.best_next_move || "No next move returned.")}</p>
+    </div>
+  `;
 }
 
 function renderJobDetail() {
@@ -279,7 +513,10 @@ function renderJobDetail() {
     return;
   }
 
-  const statusOptions = ["new", "reviewing", "tailor", "applied", "interviewing", "rejected", "archived"];
+  const statusOptions = ["new", "reviewing", "tailor", "applied", "interviewing", "rejected"];
+  const isArchived = job.status === "archived";
+  const archiveNextStatus = isArchived ? "new" : "archived";
+  const archiveLabel = isArchived ? "Restore to queue" : "Dismiss";
   container.innerHTML = `
     <div class="detail-header">
       <div class="tag-row">${jobTags(job)}</div>
@@ -296,6 +533,10 @@ function renderJobDetail() {
           <span aria-hidden="true">O</span>
           Open posting
         </a>
+        <button class="secondary-button ${isArchived ? "" : "danger-button"}" type="button" data-job-status-action="${archiveNextStatus}">
+          <span aria-hidden="true">${isArchived ? "R" : "X"}</span>
+          ${archiveLabel}
+        </button>
       </div>
     </div>
 
@@ -641,6 +882,27 @@ function bindEvents() {
     }
   });
 
+  $("#marketForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("#marketGenerateButton");
+    try {
+      const startedAt = performance.now();
+      setBusy(button, true, "Generating locally");
+      showToast("Ollama is generating your market position report locally.", 9000);
+      state.marketReport = await api("/api/market-report/generate", {
+        method: "POST",
+        body: JSON.stringify({ context_note: $("#marketContext").value }),
+      });
+      renderMarketReport();
+      const elapsedSeconds = Math.max(1, Math.round((performance.now() - startedAt) / 1000));
+      showToast(`Market report generated in ${elapsedSeconds}s.`, 6500);
+    } catch (error) {
+      showToast(`Market report failed: ${error.message}`);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
   $("#scrapeButton").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     try {
@@ -650,11 +912,17 @@ function bindEvents() {
         body: JSON.stringify({ analyze: false }),
       });
       state.metrics = await api("/api/metrics");
+      state.sources = await api("/api/sources");
       await refreshJobs();
       renderMetrics();
+      renderSources();
       renderJobs();
       renderJobDetail();
-      showToast(`Scrape complete: ${result.new_jobs} new, ${result.updated_jobs} updated.`);
+      const errorCount = Array.isArray(result.errors) ? result.errors.length : 0;
+      const errorText = errorCount
+        ? ` ${errorCount} source${errorCount === 1 ? "" : "s"} had errors.`
+        : "";
+      showToast(`Scrape complete: ${result.new_jobs} new, ${result.updated_jobs} updated.${errorText}`);
     } catch (error) {
       showToast(`Scrape failed: ${error.message}`);
     } finally {
@@ -665,14 +933,21 @@ function bindEvents() {
   $("#analyzeNewButton").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     try {
-      setBusy(button, true, "Analyzing");
-      const result = await api("/api/jobs/analyze-new?limit=10", { method: "POST" });
+      const startedAt = performance.now();
+      setBusy(button, true, "Analyzing locally");
+      showToast("Ollama is analyzing one job locally. This can take 1-2 minutes.", 8000);
+      const result = await api("/api/jobs/analyze-new?limit=1", { method: "POST" });
       state.metrics = await api("/api/metrics");
       await refreshJobs();
       renderMetrics();
       renderJobs();
       renderJobDetail();
-      showToast(`Analyzed ${result.count} job${result.count === 1 ? "" : "s"}.`);
+      const elapsedSeconds = Math.max(1, Math.round((performance.now() - startedAt) / 1000));
+      const nextHint = result.count ? " Run again for the next pending job." : "";
+      showToast(
+        `Analyzed ${result.count} job${result.count === 1 ? "" : "s"} in ${elapsedSeconds}s.${nextHint}`,
+        6500,
+      );
     } catch (error) {
       showToast(`Analysis failed: ${error.message}`);
     } finally {
@@ -680,7 +955,26 @@ function bindEvents() {
     }
   });
 
-  $("#jobList").addEventListener("click", (event) => {
+  $("#jobList").addEventListener("click", async (event) => {
+    const statusAction = event.target.closest("[data-job-status-action]");
+    if (statusAction) {
+      const card = statusAction.closest(".job-card");
+      if (!card) return;
+      const nextStatus = statusAction.dataset.jobStatusAction;
+      try {
+        setBusy(statusAction, true, nextStatus === "archived" ? "Dismissing" : "Restoring");
+        await updateJobStatus(Number(card.dataset.jobId), nextStatus);
+        showToast(nextStatus === "archived" ? "Job dismissed." : "Job restored.");
+      } catch (error) {
+        showToast(`Status failed: ${error.message}`);
+      } finally {
+        setBusy(statusAction, false);
+      }
+      return;
+    }
+
+    const selectButton = event.target.closest("[data-select-job]");
+    if (!selectButton) return;
     const card = event.target.closest(".job-card");
     if (!card) return;
     state.selectedJobId = Number(card.dataset.jobId);
@@ -690,17 +984,37 @@ function bindEvents() {
   });
 
   $("#jobDetail").addEventListener("click", async (event) => {
+    const detailStatusAction = event.target.closest("[data-job-status-action]");
+    if (detailStatusAction) {
+      const job = selectedJob();
+      if (!job) return;
+      const nextStatus = detailStatusAction.dataset.jobStatusAction;
+      try {
+        setBusy(detailStatusAction, true, nextStatus === "archived" ? "Dismissing" : "Restoring");
+        await updateJobStatus(job.id, nextStatus);
+        showToast(nextStatus === "archived" ? "Job dismissed." : "Job restored.");
+      } catch (error) {
+        showToast(`Status failed: ${error.message}`);
+      } finally {
+        setBusy(detailStatusAction, false);
+      }
+      return;
+    }
+
     const analyzeButton = event.target.closest(".analyze-job");
     if (analyzeButton) {
       const job = selectedJob();
       if (!job) return;
       try {
-        setBusy(analyzeButton, true, "Analyzing");
+        const startedAt = performance.now();
+        setBusy(analyzeButton, true, "Analyzing locally");
+        showToast("Ollama is analyzing this job locally. This can take 1-2 minutes.", 8000);
         const updated = await api(`/api/jobs/${job.id}/analyze`, { method: "POST" });
         state.jobs = state.jobs.map((item) => (item.id === updated.id ? updated : item));
         renderJobs();
         renderJobDetail();
-        showToast("Job analysis updated.");
+        const elapsedSeconds = Math.max(1, Math.round((performance.now() - startedAt) / 1000));
+        showToast(`Job analysis updated in ${elapsedSeconds}s.`, 6500);
       } catch (error) {
         showToast(`Analysis failed: ${error.message}`);
       }
@@ -773,16 +1087,13 @@ function bindEvents() {
       const job = selectedJob();
       if (!job) return;
       try {
-        const updated = await api(`/api/jobs/${job.id}/status`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: statusButton.dataset.nextStatus }),
-        });
-        state.jobs = state.jobs.map((item) => (item.id === updated.id ? updated : item));
-        renderJobs();
-        renderJobDetail();
+        setBusy(statusButton, true, "Saving");
+        await updateJobStatus(job.id, statusButton.dataset.nextStatus);
         showToast("Status updated.");
       } catch (error) {
         showToast(`Status failed: ${error.message}`);
+      } finally {
+        setBusy(statusButton, false);
       }
     }
   });

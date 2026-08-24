@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Local Job Search Command Center</title>
-    <link rel="stylesheet" href="/static/styles.css?v=original-2" />
+    <link rel="stylesheet" href="/static/styles.css?v=original-8" />
   </head>
   <body>
     <div class="app-shell">
@@ -20,6 +20,7 @@
         <nav class="side-nav" aria-label="Dashboard sections">
           <a href="#profile" class="active">Profile</a>
           <a href="#sources">Sources</a>
+          <a href="#market">Market</a>
           <a href="#queue">Queue</a>
           <a href="#settings">Ollama</a>
         </nav>
@@ -150,6 +151,30 @@
           </article>
         </section>
 
+        <section id="market" class="market-panel">
+          <div class="queue-toolbar">
+            <div>
+              <p class="eyebrow">Market position</p>
+              <h2>Employer perception and resume narratives</h2>
+            </div>
+            <form id="marketForm" class="market-form">
+              <label>
+                <span>Context</span>
+                <textarea
+                  id="marketContext"
+                  rows="3"
+                  placeholder="Target roles, constraints, salary goals, industries, or concerns."
+                ></textarea>
+              </label>
+              <button id="marketGenerateButton" class="primary-button" type="submit">
+                <span aria-hidden="true">M</span>
+                Generate market read
+              </button>
+            </form>
+          </div>
+          <div id="marketReportState" class="market-report" aria-live="polite"></div>
+        </section>
+
         <section id="queue" class="queue-panel">
           <div class="queue-toolbar">
             <div>
@@ -157,11 +182,12 @@
               <h2>Review and tailor</h2>
             </div>
             <div class="filters" role="group" aria-label="Job filters">
-              <button class="filter-tab active" type="button" data-status="all">All</button>
+              <button class="filter-tab active" type="button" data-status="all">Active</button>
               <button class="filter-tab" type="button" data-status="new">New</button>
               <button class="filter-tab" type="button" data-status="reviewing">Reviewing</button>
               <button class="filter-tab" type="button" data-status="tailor">Tailor</button>
               <button class="filter-tab" type="button" data-status="applied">Applied</button>
+              <button class="filter-tab" type="button" data-status="archived">Archived</button>
             </div>
           </div>
 
@@ -174,6 +200,6 @@
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="/static/app.js?v=original-2" defer></script>
+    <script src="/static/app.js?v=original-8" defer></script>
   </body>
 </html>

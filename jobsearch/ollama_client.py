@@ -14,10 +14,12 @@ class OllamaError(RuntimeError):
 class OllamaClient:
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+        self.session.trust_env = False
 
     def health(self) -> dict[str, Any]:
         try:
-            response = requests.get(f"{self.base_url}/api/tags", timeout=3)
+            response = self.session.get(f"{self.base_url}/api/tags", timeout=3)
             response.raise_for_status()
             payload = response.json()
         except requests.RequestException as exc:
@@ -49,6 +51,8 @@ class OllamaClient:
         prompt: str,
         system: str,
         timeout: int = 120,
+        num_ctx: int = 4096,
+        num_predict: int = 450,
     ) -> dict[str, Any]:
         body = {
             "model": model,
@@ -58,11 +62,13 @@ class OllamaClient:
             "format": "json",
             "options": {
                 "temperature": 0.2,
-                "num_ctx": 8192,
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
             },
+            "keep_alive": "10m",
         }
         try:
-            response = requests.post(f"{self.base_url}/api/generate", json=body, timeout=timeout)
+            response = self.session.post(f"{self.base_url}/api/generate", json=body, timeout=timeout)
             response.raise_for_status()
             payload = response.json()
         except requests.RequestException as exc:
@@ -79,4 +85,3 @@ class OllamaClient:
             if not match:
                 raise OllamaError("Ollama did not return valid JSON.")
             return json.loads(match.group(0))
-

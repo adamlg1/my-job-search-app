@@ -155,5 +155,16 @@ def init_db() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_interviews_job_id ON interviews(job_id);
             CREATE INDEX IF NOT EXISTS idx_interviews_status ON interviews(status);
+
+            CREATE TABLE IF NOT EXISTS market_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                context_note TEXT NOT NULL DEFAULT '',
+                report_json TEXT NOT NULL,
+                market_status TEXT NOT NULL DEFAULT 'pending',
+                market_error TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_market_reports_created ON market_reports(created_at);
             """
         )

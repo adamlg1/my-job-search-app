@@ -246,6 +246,12 @@ h3 {
   font-weight: 750;
 }
 
+.danger-button,
+.dismiss-action {
+  border-color: rgba(201, 87, 50, 0.32);
+  color: var(--coral);
+}
+
 .secondary-button.compact {
   min-height: 36px;
   padding-inline: 12px;
@@ -291,6 +297,7 @@ button:disabled {
 
 .metric,
 .panel,
+.market-panel,
 .queue-panel,
 .job-detail {
   border: 1px solid var(--line);
@@ -319,6 +326,7 @@ button:disabled {
 }
 
 .panel,
+.market-panel,
 .queue-panel,
 .job-detail {
   padding: 18px;
@@ -349,9 +357,20 @@ button:disabled {
 }
 
 .source-form,
+.market-form,
 .settings-form {
   display: grid;
   gap: 12px;
+}
+
+.market-form {
+  width: min(520px, 100%);
+  grid-template-columns: minmax(220px, 1fr) auto;
+  align-items: end;
+}
+
+.market-form textarea {
+  min-height: 72px;
 }
 
 .source-form {
@@ -483,6 +502,15 @@ textarea:focus {
   text-align: left;
 }
 
+.job-card-main {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
 .job-card.selected,
 .job-card:hover {
   border-color: rgba(15, 118, 110, 0.45);
@@ -520,12 +548,27 @@ textarea:focus {
   color: var(--teal-dark);
 }
 
-.job-card-footer,
+.job-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.job-card-footer .tag-row {
+  margin-top: 0;
+}
+
 .tag-row {
   display: flex;
   gap: 7px;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+.queue-action {
+  flex: 0 0 auto;
 }
 
 .tag {
@@ -691,6 +734,150 @@ textarea:focus {
   gap: 12px;
 }
 
+.market-report {
+  display: grid;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.market-report-header {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.market-report-header h3 {
+  margin-top: 10px;
+  font-size: 1.2rem;
+}
+
+.market-two-column,
+.market-baseline-grid,
+.role-lane-grid,
+.experience-evidence-grid,
+.market-card-grid,
+.narrative-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.market-baseline-grid {
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
+}
+
+.role-lane-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+}
+
+.experience-evidence-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.market-two-column {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+
+.market-card-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.narrative-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.market-card,
+.narrative-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+  padding: 14px;
+}
+
+.market-card p,
+.narrative-card p {
+  margin-bottom: 0;
+  line-height: 1.55;
+}
+
+.baseline-card > span {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.baseline-card strong {
+  display: block;
+  margin: 4px 0;
+  color: var(--teal-dark);
+  font-size: 1.65rem;
+  text-transform: capitalize;
+}
+
+.commodity-weak {
+  border-color: rgba(201, 87, 50, 0.35);
+}
+
+.commodity-moderate {
+  border-color: rgba(156, 106, 20, 0.35);
+}
+
+.commodity-strong {
+  border-color: rgba(15, 118, 110, 0.35);
+}
+
+.lane-list {
+  display: grid;
+  gap: 10px;
+}
+
+.lane-card {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+}
+
+.evidence-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  border-radius: var(--radius);
+  background: #fbfcf8;
+}
+
+.evidence-card p {
+  margin-bottom: 0;
+  line-height: 1.5;
+}
+
+.lane-card.best {
+  border-color: rgba(15, 118, 110, 0.28);
+}
+
+.lane-card.stretch {
+  border-color: rgba(156, 106, 20, 0.28);
+}
+
+.lane-card.poor {
+  border-color: rgba(201, 87, 50, 0.28);
+}
+
+.lane-card p {
+  margin-bottom: 0;
+  line-height: 1.5;
+}
+
+.compact-empty {
+  min-height: 120px;
+}
+
 .decision-badge {
   border-radius: 999px;
   padding: 6px 10px;
@@ -755,7 +942,13 @@ textarea:focus {
   }
 
   .ops-grid,
-  .job-workspace {
+  .job-workspace,
+  .market-baseline-grid,
+  .role-lane-grid,
+  .experience-evidence-grid,
+  .market-two-column,
+  .market-card-grid,
+  .narrative-grid {
     grid-template-columns: 1fr;
   }
 
@@ -781,6 +974,10 @@ textarea:focus {
   }
 
   .source-form {
+    grid-template-columns: 1fr;
+  }
+
+  .market-form {
     grid-template-columns: 1fr;
   }
 

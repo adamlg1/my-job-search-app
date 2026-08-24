@@ -86,10 +86,10 @@ def build_prompt(resume_text: str, job: dict[str, Any]) -> str:
     )
     return f"""
 Candidate resume:
-{_truncate(resume_text, 6500)}
+{_truncate(resume_text, 3500)}
 
 Job posting:
-{_truncate(job_text, 6500)}
+{_truncate(job_text, 3500)}
 
 Return this JSON shape:
 {{
@@ -193,4 +193,3 @@ def analyze_with_ollama(
         fallback = heuristic_analysis(resume_text, job, str(exc))
         fallback["analysis_json"] = json.dumps({"fallback_reason": str(exc)})
         return fallback
-
