@@ -18,7 +18,7 @@ def main() -> None:
         from bs4 import BeautifulSoup
 
         from jobsearch.main import _upsert_job, app
-        from jobsearch.relevance import assess_job_relevance
+        from jobsearch.relevance import assess_job_relevance, estimate_resume_experience_years
         from jobsearch.scraper import _jobs_from_greenhouse, _jobs_from_lever, _jobs_from_links
 
         lever_jobs = _jobs_from_lever(
@@ -101,6 +101,29 @@ def main() -> None:
         )
         assert bad_relevance["relevance_score"] < 45
         assert bad_relevance["should_filter"] is True
+
+        junior_resume = "Experience Software Developer Jan 2024 - Dec 2025 Built Python APIs with React and SQL."
+        assert estimate_resume_experience_years(junior_resume) < 5
+        senior_blocked = assess_job_relevance(
+            junior_resume,
+            {
+                "title": "Senior Software Engineer",
+                "description": "Build Python APIs with React, SQL, testing, and security workflows.",
+            },
+        )
+        assert senior_blocked["should_filter"] is True
+        assert "seniority-gated" in senior_blocked["relevance_reason"]
+
+        experienced_resume = "Experience Software Engineer Jan 2017 - Dec 2023 Built Python APIs with React and SQL."
+        assert estimate_resume_experience_years(experienced_resume) > 5
+        senior_allowed = assess_job_relevance(
+            experienced_resume,
+            {
+                "title": "Senior Software Engineer",
+                "description": "Build Python APIs with React, SQL, testing, and security workflows.",
+            },
+        )
+        assert senior_allowed["should_filter"] is False
 
         with TestClient(app) as client:
             settings = client.get("/api/settings")
